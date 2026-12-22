@@ -6,6 +6,7 @@ using Apps.SitecoreGraphQl.Models.Records;
 using Apps.SitecoreGraphQl.Models.Requests;
 using Apps.SitecoreGraphQl.Events.Response;
 using Blackbird.Applications.SDK.Blueprints;
+using Blackbird.Applications.Sdk.Common;
 using Blackbird.Applications.Sdk.Common.Exceptions;
 using Blackbird.Applications.Sdk.Common.Invocation;
 using Blackbird.Applications.Sdk.Common.Polling;
@@ -17,16 +18,16 @@ namespace Apps.SitecoreGraphQl.Events;
 public class ContentPollingList(InvocationContext invocationContext) : Invocable(invocationContext)
 {
     [PollingEvent("On content created or updated", 
-        Description = "Polling event that periodically checks for new new or updated content. If the new or updated content is found, it will be returned as a list of content items.")]
-    [BlueprintEventDefinition(BlueprintEvent.ContentCreatedOrUpdatedMultiple)]
-    public async Task<PollingEventResponse<DateMemory, OnContentCreatedOrUpdatedResponse>> OnContentCreatedOrUpdatedAsync(
+        Description = "Periodically checks for new or updated content. Each content item starts its own flight."), MultipleEvents]
+    [BlueprintEventDefinition(BlueprintEvent.ContentCreatedOrUpdated)]
+    public async Task<PollingEventResponse<DateMemory, List<PollingContentResponse>>> OnContentCreatedOrUpdatedAsync(
         PollingEventRequest<DateMemory> request,
         [PollingEventParameter] SearchContentRequest searchContentRequest)
     {
         return await ProcessPollingRequest(request, searchContentRequest);
     }
 
-    private async Task<PollingEventResponse<DateMemory, OnContentCreatedOrUpdatedResponse>> ProcessPollingRequest(
+    private async Task<PollingEventResponse<DateMemory, List<PollingContentResponse>>> ProcessPollingRequest(
         PollingEventRequest<DateMemory> request,
         SearchContentRequest searchContentRequest)
     {
@@ -43,6 +44,7 @@ public class ContentPollingList(InvocationContext invocationContext) : Invocable
             };
         }
 
+        var pollingTime = DateTime.UtcNow;
         var criteria = new List<CriteriaDto>();
         if (!string.IsNullOrEmpty(searchContentRequest.RootPath))
         {
@@ -68,7 +70,8 @@ public class ContentPollingList(InvocationContext invocationContext) : Invocable
             });
         }
         
-        var sinceRange = $"[{request.Memory.LastPollingTime:yyyy-MM-ddTHH:mm:ssZ} TO NOW]";
+        // The range has whole seconds and includes both ends, so the current second is left to the next poll.
+        var sinceRange = $"[{request.Memory.LastPollingTime:yyyy-MM-ddTHH:mm:ssZ} TO {pollingTime.AddSeconds(-1):yyyy-MM-ddTHH:mm:ssZ}]";
         criteria.Add(new CriteriaDto
         {
             Field = "__smallupdateddate",
@@ -144,13 +147,18 @@ public class ContentPollingList(InvocationContext invocationContext) : Invocable
             }).ToList();
         }
         
-        return new PollingEventResponse<DateMemory, OnContentCreatedOrUpdatedResponse>
+        var contentItems = allItems
+            .DistinctBy(item => (item.Id, item.Language?.Name))
+            .Select(item => new PollingContentResponse(item))
+            .ToList();
+
+        return new PollingEventResponse<DateMemory, List<PollingContentResponse>>
         {
-            Result = new OnContentCreatedOrUpdatedResponse(allItems.Select(x => new PollingContentResponse(x)).ToList()),
-            FlyBird = allItems.Any(),
+            Result = contentItems,
+            FlyBird = contentItems.Count > 0,
             Memory = new DateMemory
             {
-                LastPollingTime = DateTime.UtcNow
+                LastPollingTime = pollingTime
             }
         };
     }
