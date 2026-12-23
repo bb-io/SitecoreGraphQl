@@ -131,7 +131,7 @@ Once connected, you can begin using the available actions and events within your
 ### On content created or updated
 
 A polling event that periodically checks for new or updated content items.  
-When new or updated items are detected, they are returned as part of the event payload.
+Each new or updated item starts its own flight.
 
 > **Important:**
 > - Events are **polling-based**, not real-time.
